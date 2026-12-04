@@ -1,4 +1,4 @@
-// Founding Party sign-ups -> Cloudflare D1 (binding: DB)
+// Founding Party sign-ups -> Cloudflare Workers KV (binding: SIGNUPS, namespace randomencounters-signups)
 const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "Content-Type": "application/json" } });
 export async function onRequestPost({ request, env }) {
   let b;
@@ -8,10 +8,11 @@ export async function onRequestPost({ request, env }) {
   const em = String(b.email || "").trim().toLowerCase().slice(0, 200);
   const wn = String(b.wall_name || "").trim().slice(0, 40);
   if (!fn || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em) || b.consent !== true) return json({ ok: false, error: "invalid" }, 400);
-  if (!env.DB) return json({ ok: false, error: "storage not ready" }, 503);
-  await env.DB.prepare("CREATE TABLE IF NOT EXISTS signups (id INTEGER PRIMARY KEY AUTOINCREMENT, created TEXT NOT NULL, first_name TEXT, email TEXT UNIQUE, wall_name TEXT, wall_approved INTEGER DEFAULT 0, consent INTEGER, country TEXT)").run();
-  await env.DB.prepare("INSERT INTO signups (created, first_name, email, wall_name, consent, country) VALUES (?1, ?2, ?3, ?4, 1, ?5) ON CONFLICT(email) DO UPDATE SET first_name = excluded.first_name, wall_name = excluded.wall_name")
-    .bind(new Date().toISOString(), fn, em, wn, (request.cf && request.cf.country) || "").run();
+  if (!env.SIGNUPS) return json({ ok: false, error: "storage not ready" }, 503);
+  const key = "signup:" + em;
+  const prev = await env.SIGNUPS.get(key, "json");
+  const rec = { created: (prev && prev.created) || new Date().toISOString(), updated: new Date().toISOString(), first_name: fn, email: em, wall_name: wn, wall_approved: false, consent: true, country: (request.cf && request.cf.country) || "" };
+  await env.SIGNUPS.put(key, JSON.stringify(rec));
   return json({ ok: true });
 }
 export const onRequest = () => json({ ok: false, error: "method not allowed" }, 405);
